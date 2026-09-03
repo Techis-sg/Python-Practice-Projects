@@ -1,0 +1,7 @@
+# Formatted CLI diff output (optional). Without rich, the tool falls
+# back to plain-text output automatically.
+#
+# Only dependency beyond the Python standard library. rich is a widely
+# used, actively maintained console-formatting library (not a security
+# boundary - user-supplied content is rendered with markup disabled).
+rich>=13.0

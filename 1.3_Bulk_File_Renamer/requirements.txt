@@ -1,0 +1,7 @@
+# Official, actively-maintained imaging library for EXIF/photo metadata.
+# Used only for image capture-date extraction; the tool degrades to
+# filesystem mtime if Pillow is unavailable for a deployment.
+Pillow>=10.0
+
+# Optional formatted CLI output. Without rich, plain-text output is used.
+rich>=13.0

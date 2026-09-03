@@ -1,0 +1,10 @@
+# Core PDF/free-text extraction for digital invoices.
+pdfplumber>=0.10
+
+# OCR backends for scanned (image-only) documents.
+pytesseract>=0.3.10
+pdf2image>=1.16
+
+# pdf2image depends on poppler; pytesseract depends on the tesseract
+# binary. Install them via your OS package manager (see README).
+# OCR is optional at runtime -- the structured PDF path works without it.

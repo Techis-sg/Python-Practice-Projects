@@ -1,0 +1,3 @@
+# Optional formatted CLI output. Without rich, plain-text output is used.
+# Everything else is Python standard library (hashlib, os, pathlib).
+rich>=13.0
