@@ -24,7 +24,7 @@ production-grade package with its own README and setup instructions.
 | 2.2 | RSS Feed Aggregator & Digest | `2.2_RSS_Feed_Aggregator_And_Digest_Emailer/` | Fetch RSS/Atom feeds, dedupe (in-run + persisted), categorize by keyword, email an XSS-safe plain/HTML digest on a schedule. |
 | 2.3 | Automated Meeting Scheduler Bot | `2.3_Automated_Meeting_Scheduler_Bot/` | Find timezone-aware common free slots across participants and email an injection-safe `.ics` invitation. |
 | 2.4 | Automated Invoicing System | `2.4_Automated_Invoicing_System/` | Generate PDF invoices (reportlab), email them, track payments and dues in an atomic JSON store with idempotency-keyed payments, optional Stripe payment links. |
-| 2.5 | Social Media Scheduler + Analytics | `2.5_Social_Media_Scheduler_And_Analytics/` | *(pending)* |
+| 2.5 | Social Media Scheduler + Analytics | `2.5_Social_Media_Scheduler_And_Analytics/` | Queue posts; publish due posts (mock/http); engagement analytics (text/JSON/CSV) |
 | 2.6 | Automated Backup & Cloud Sync | `2.6_Automated_Backup_And_Cloud_Sync/` | *(pending)* |
 | 2.7 | Job Application Tracker | `2.7_Job_Application_Tracker/` | *(pending)* |
 

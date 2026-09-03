@@ -1,0 +1,3 @@
+# Core has no third-party dependency (the standard library is sufficient).
+# pandas is OPTIONAL, used only for CSV analytics export:
+#   pip install pandas
