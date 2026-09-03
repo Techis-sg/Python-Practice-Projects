@@ -1,0 +1,4 @@
+pandas
+plotly
+streamlit
+# optional: scikit-learn (SklearnModel), SQLAlchemy + Postgres driver for CUSTOMERS_DB_URL

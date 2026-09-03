@@ -28,6 +28,14 @@ production-grade package with its own README and setup instructions.
 | 2.6 | Automated Backup & Cloud Sync | `2.6_Automated_Backup_And_Cloud_Sync/` | *(pending)* |
 | 2.7 | Job Application Tracker | `2.7_Job_Application_Tracker/` | *(pending)* |
 
+### Part 3 — Python Web Development & Data Analytics
+
+| # | Project | Directory | Description |
+|---|---------|-----------|-------------|
+| 3.3.1 | Sales Performance Dashboard | `3.3.1_Sales_Performance_Dashboard/` | Revenue KPIs, category/region/product breakdowns and MoM growth as a Streamlit dashboard + headless Plotly HTML/CSV/JSON report (CSV / DB / sample). |
+| 3.3.2 | Customer Churn Analysis Dashboard | `3.3.2_Customer_Churn_Analysis_Dashboard/` | Predict churn with a deterministic RuleScorer or optional scikit-learn model; at-risk lists, risk bands, churn-by-segment as Streamlit + Plotly HTML/CSV/JSON. |
+| 3.3.3 | Marketing Campaign ROI Tracker | `3.3.3_Marketing_Campaign_ROI_Tracker/` | Compute spend, attributed revenue, ROAS/ROI%/CPA/CTR across campaigns; Streamlit + Dash dashboards, headless Plotly HTML/CSV/JSON report, dry-run Google/Meta Ads API seam (CSV / DB / sample). |
+
 ## Conventions
 
 - **Python:** 3.9+ source compatibility, tested on 3.14 with graceful
