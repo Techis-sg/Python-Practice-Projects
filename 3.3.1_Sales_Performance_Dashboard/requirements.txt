@@ -1,0 +1,4 @@
+streamlit
+plotly
+pandas
+# optional: SQLAlchemy + a Postgres driver (psycopg2) for SALES_DB_URL
