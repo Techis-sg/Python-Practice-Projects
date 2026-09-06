@@ -1,0 +1,88 @@
+PROJECT: Face Detection/Attendance System
+LEVEL: Beginner to Intermediate
+BUSINESS VALUE: Automates employee/student attendance tracking, removing manual
+sign-in sheets and reducing time theft / proxy attendance.
+
+-------------------------------------------------------------------------------
+1. PROBLEM STATEMENT
+-------------------------------------------------------------------------------
+Build a system that:
+- Registers known people (name + face encoding) from reference photos.
+- Detects and recognizes faces from a webcam feed or a static image.
+- Logs an attendance entry (name, date, time) the first time a known face is
+  seen on a given day. Avoids duplicate entries for the same person/day.
+- Unknown faces are flagged but not logged as attendance.
+
+-------------------------------------------------------------------------------
+2. SCOPE (WHAT'S IN, WHAT'S OUT)
+-------------------------------------------------------------------------------
+IN SCOPE:
+- Single-camera, single-location use case.
+- Local storage only (CSV/SQLite) — no cloud sync.
+- CLI-driven workflow (no GUI).
+- Basic liveness assumption: we trust the camera feed (no anti-spoofing).
+
+OUT OF SCOPE (for this pass):
+- Multi-camera / multi-location support.
+- Web dashboard or GUI.
+- Anti-spoofing / liveness detection.
+- Automated testing (separate role/pass).
+
+-------------------------------------------------------------------------------
+3. ARCHITECTURE / MODULE BREAKDOWN
+-------------------------------------------------------------------------------
+face_attendance/
+├── data/
+│   ├── known_faces/          # one subfolder or image per registered person
+│   └── attendance.csv        # append-only log (or attendance.db for SQLite)
+├── src/
+│   ├── config.py             # paths, tolerance threshold, camera index
+│   ├── encoder.py            # loads known_faces/, builds face encodings
+│   ├── recognizer.py         # captures frames, matches faces against encodings
+│   ├── attendance_logger.py  # writes dedup'd attendance records
+│   └── main.py               # CLI entrypoint, orchestrates the above
+├── requirements.txt
+├── design.txt
+├── plan.txt
+└── README.md
+
+DATA FLOW:
+1. encoder.py scans data/known_faces/, generates one face encoding per person,
+   caches them (pickle or .npy) so we don't re-encode every run.
+2. recognizer.py opens the camera (or reads a static image for testing),
+   detects faces per frame, compares against cached encodings using
+   face_recognition.compare_faces() with a configurable tolerance.
+3. On a match, attendance_logger.py checks if (name, today's date) already
+   exists in attendance.csv; if not, appends a new row.
+4. main.py ties it together via a simple CLI: `register`, `run`, `report`.
+
+-------------------------------------------------------------------------------
+4. KEY DESIGN DECISIONS
+-------------------------------------------------------------------------------
+- Library choice: `face_recognition` (built on dlib) over raw OpenCV Haar
+  cascades — much better accuracy for recognition (not just detection), at
+  the cost of a heavier install (dlib requires cmake/build tools).
+- Storage: CSV for simplicity at this stage; structured so it can be swapped
+  for SQLite later without changing the calling code (repository-style
+  function: `log_attendance(name)`).
+- Encoding cache: avoid re-computing encodings on every run — cache to disk
+  and invalidate only when known_faces/ changes (compare folder mtime/hash).
+- Tolerance threshold: default 0.6 (face_recognition's standard); expose as
+  a config value, not hardcoded, since it's the main accuracy/false-positive
+  tradeoff knob.
+
+-------------------------------------------------------------------------------
+5. KNOWN LIMITATIONS / RISKS
+-------------------------------------------------------------------------------
+- Lighting/angle variance can cause false negatives (person not recognized).
+- No protection against photo/video spoofing (out of scope, flagged above).
+- dlib installation can be non-trivial on Windows (needs Visual C++ build
+  tools / cmake). Document this clearly in README setup steps.
+
+-------------------------------------------------------------------------------
+6. SUCCESS CRITERIA
+-------------------------------------------------------------------------------
+- Registering 3-5 known faces and correctly recognizing them via webcam or
+  test images with >90% accuracy under normal lighting.
+- No duplicate attendance entries per person per day.
+- Unknown faces never get logged as attendance.

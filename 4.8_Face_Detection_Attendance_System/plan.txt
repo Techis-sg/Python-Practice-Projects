@@ -1,0 +1,73 @@
+PROJECT: Face Detection/Attendance System
+PLAN TYPE: Sequential task list (SDE-3 build order, no testing phase)
+
+-------------------------------------------------------------------------------
+TASK 1 — Project scaffolding
+-------------------------------------------------------------------------------
+- Create folder structure (data/known_faces, src/, requirements.txt).
+- Set up virtual environment, install dependencies.
+- Verify OpenCV + face_recognition import cleanly (sanity check script).
+
+-------------------------------------------------------------------------------
+TASK 2 — Config module (src/config.py)
+-------------------------------------------------------------------------------
+- Define constants: KNOWN_FACES_DIR, ATTENDANCE_FILE, ENCODINGS_CACHE_PATH,
+  TOLERANCE (default 0.6), CAMERA_INDEX (default 0).
+- Load any overrides from environment variables (optional, keep simple).
+
+-------------------------------------------------------------------------------
+TASK 3 — Face encoder (src/encoder.py)
+-------------------------------------------------------------------------------
+- Function: build_known_encodings(known_faces_dir) -> dict[name, encoding]
+  - Iterate images in known_faces_dir (filename = person's name).
+  - Generate face encoding per image using face_recognition.
+  - Skip/log images with zero or multiple faces detected (data quality check).
+- Function: load_or_build_encodings() -> dict[name, encoding]
+  - Check cache file freshness vs known_faces_dir; rebuild if stale/missing.
+  - Persist encodings to disk (pickle) to avoid recompute on every run.
+
+-------------------------------------------------------------------------------
+TASK 4 — Attendance logger (src/attendance_logger.py)
+-------------------------------------------------------------------------------
+- Function: has_logged_today(name, date) -> bool
+  - Read attendance.csv, check for existing (name, date) row.
+- Function: log_attendance(name)
+  - If not already logged today, append (name, date, time) row.
+  - Create attendance.csv with header if it doesn't exist yet.
+
+-------------------------------------------------------------------------------
+TASK 5 — Recognizer (src/recognizer.py)
+-------------------------------------------------------------------------------
+- Function: recognize_from_frame(frame, known_encodings, tolerance)
+  -> list[(name, bounding_box)]
+  - Detect face locations + encodings in the frame.
+  - Compare against known_encodings, return best match name or "Unknown".
+- Function: run_camera_loop(known_encodings)
+  - Open camera, loop over frames, call recognize_from_frame per frame.
+  - Draw bounding box + name label (visual feedback).
+  - On recognized face, call log_attendance(name).
+  - Exit cleanly on 'q' keypress.
+
+-------------------------------------------------------------------------------
+TASK 6 — CLI entrypoint (src/main.py)
+-------------------------------------------------------------------------------
+- Subcommand `register`: prompts for a name, captures/saves a reference photo
+  into known_faces/, triggers encoding rebuild.
+- Subcommand `run`: loads encodings, starts run_camera_loop().
+- Subcommand `report`: prints today's (or a given date's) attendance from CSV.
+- Use argparse for subcommands; keep CLI UX minimal and clear.
+
+-------------------------------------------------------------------------------
+TASK 7 — Documentation
+-------------------------------------------------------------------------------
+- Write README.md: setup (including dlib install notes), usage examples for
+  each subcommand, folder structure explanation, known limitations.
+- Ensure every function has a docstring (purpose, args, returns).
+
+-------------------------------------------------------------------------------
+BUILD ORDER RATIONALE
+-------------------------------------------------------------------------------
+Config → Encoder → Logger → Recognizer → CLI → Docs.
+Each layer depends only on the one before it, so it can be built and manually
+sanity-checked in isolation before wiring into the next (e.g., encoder can be
+verified independently before the camera loop depends on it).
