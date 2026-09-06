@@ -18,11 +18,7 @@ Subcommands:
 import argparse
 import logging
 import sys
-import warnings
 from pathlib import Path
-
-# face_recognition_models uses deprecated pkg_resources; silence the noise.
-warnings.filterwarnings("ignore", message="pkg_resources is deprecated")
 
 import config
 from attendance_logger import log_attendance, report_attendance
@@ -54,7 +50,7 @@ def cmd_register(args: argparse.Namespace) -> int:
         Exit code (0 = success).
     """
     import cv2
-    import face_recognition
+    from deepface import DeepFace
 
     name = args.name.strip().replace(" ", "_")
     if not name:
@@ -83,11 +79,21 @@ def cmd_register(args: argparse.Namespace) -> int:
         return 1
 
     # Sanity-check the frame actually contains exactly one face.
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    locations = face_recognition.face_locations(rgb, model=config.DETECTION_MODEL)
-    if len(locations) != 1:
+    try:
+        detected = DeepFace.represent(
+            img_path=frame,
+            model_name=config.MODEL_NAME,
+            detector_backend=config.DETECTOR_BACKEND,
+            enforce_detection=True,
+            align=True,
+            normalization="base",
+            l2_normalize=True,
+        )
+    except ValueError:
+        detected = []
+    if len(detected) != 1:
         logging.getLogger(__name__).error(
-            "Captured frame has %d faces; need exactly one.", len(locations)
+            "Captured frame has %d faces; need exactly one.", len(detected)
         )
         return 1
 
@@ -115,7 +121,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             "python src/main.py register --name <name>"
         )
         return 1
-    run_camera_loop(encodings, camera_index=args.camera, tolerance=config.TOLERANCE)
+    run_camera_loop(encodings, camera_index=args.camera, tolerance=config.MATCH_THRESHOLD)
     return 0
 
 

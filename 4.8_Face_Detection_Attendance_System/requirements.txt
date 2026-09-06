@@ -1,4 +1,5 @@
-face_recognition
-opencv-python
+# opencv-python 5.x drops the bundled haarcascade XML files that DeepFace's
+# "opencv" detector backend needs; pin to 4.x.
+opencv-python>=4.10,<5
 numpy
-setuptools<81
+deepface

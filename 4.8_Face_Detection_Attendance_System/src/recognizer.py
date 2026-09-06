@@ -5,15 +5,17 @@ This module depends on encoder.py (for the encodings dict), camera access via
 OpenCV, and attendance_logger.py (to record first-seen-per-day entries). The
 camera loop draws bounding boxes + name labels, logs attendance for known
 faces, flags unknowns, and exits cleanly on 'q'.
+
+DeepFace (ArcFace) replaces the former face_recognition backend. Return shape
+is unchanged: list[(name, (top, right, bottom, left), distance)].
 """
 
 import logging
-import time
 from collections import defaultdict
 
 import cv2
-import face_recognition
 import numpy as np
+from deepface import DeepFace
 
 import attendance_logger
 import config
@@ -26,7 +28,7 @@ def _flatten_known(known_encodings: dict[str, list[list[float]]]) -> tuple[list,
     """Flatten a name -> [encodings] dict into parallel arrays.
 
     Args:
-        known_encodings: dict of name -> list of 128-d encodings.
+        known_encodings: dict of name -> list of 512-d encodings.
 
     Returns:
         (all_encodings, labels) where each encoding in all_encodings has a
@@ -41,61 +43,116 @@ def _flatten_known(known_encodings: dict[str, list[list[float]]]) -> tuple[list,
     return all_encodings, labels
 
 
-def _best_match(face_encoding, all_encodings, labels, tolerance: float) -> tuple[str, float]:
-    """Return the closest known name and distance, or ("Unknown", distance).
+def _best_match(face_encoding, all_encodings, labels, threshold: float) -> tuple[str, float]:
+    """Return the closest known name and cosine distance, or ("Unknown", dist).
+
+    Cosine distance = 1 - cosine_similarity. Both probe and known vectors are
+    L2-normalised here for safety (encoder stores normalised vectors too).
 
     Args:
-        face_encoding: 128-d encoding of the detected face.
+        face_encoding: Embedding of the detected face (unit-normalised).
         all_encodings: Flattened list of all known encodings.
         labels: Parallel list of names for all_encodings.
-        tolerance: Maximum acceptable distance for a match.
+        threshold: Maximum acceptable cosine distance for a match.
 
     Returns:
-        (name, distance): name is "Unknown" when nothing is within tolerance.
+        (name, distance): name is "Unknown" when nothing is within threshold.
     """
-    distances = face_recognition.face_distance(all_encodings, face_encoding)
-    if len(distances) == 0:
+    if not all_encodings:
         return "Unknown", float("inf")
 
-    best_index = int(np.argmin(distances))
-    best_distance = float(distances[best_index])
-    name = labels[best_index] if best_distance <= tolerance else "Unknown"
+    probe = np.asarray(face_encoding, dtype=np.float64)
+    probe_norm = np.linalg.norm(probe)
+    if probe_norm == 0:
+        return "Unknown", float("inf")
+    probe = probe / probe_norm
+
+    best_name = "Unknown"
+    best_distance = float("inf")
+    for enc, label in zip(all_encodings, labels):
+        known = np.asarray(enc, dtype=np.float64)
+        known_norm = np.linalg.norm(known)
+        if known_norm == 0:
+            continue
+        cosine_sim = float(np.dot(probe, known / known_norm))
+        distance = 1.0 - cosine_sim
+        if distance < best_distance:
+            best_distance = distance
+            best_name = label
+
+    name = best_name if best_distance <= threshold else "Unknown"
     return name, best_distance
+
+
+def _area_to_box(area: dict) -> tuple[int, int, int, int]:
+    """Convert a DeepFace facial_area dict to (top, right, bottom, left).
+
+    Handles both x/y/w/h and left/top/right/bottom key conventions across
+    detector backends.
+
+    Args:
+        area: Facial-area dict as returned by DeepFace.
+
+    Returns:
+        (top, right, bottom, left) pixel coordinates for cv2.rectangle.
+    """
+    x = area.get("x", area.get("left", 0))
+    y = area.get("y", area.get("top", 0))
+    w = area.get("w", area.get("width", 0))
+    h = area.get("h", area.get("height", 0))
+    return int(y), int(x + w), int(y + h), int(x)
 
 
 def recognize_from_frame(
     frame: np.ndarray,
     known_encodings: dict[str, list[list[float]]],
-    tolerance: float = config.TOLERANCE,
+    tolerance: float = config.MATCH_THRESHOLD,
 ) -> list[tuple[str, tuple[int, int, int, int], float]]:
     """Detect faces in a frame and match each against known encodings.
 
     Args:
         frame: BGR image array (OpenCV format) to analyse.
         known_encodings: dict of name -> list of encodings.
-        tolerance: Distance threshold for a positive match.
+        tolerance: Cosine-distance threshold for a positive match.
 
     Returns:
         List of (name, (top, right, bottom, left), distance) tuples, one per
         detected face. `name` is "Unknown" when no known encoding matches.
     """
-    # Convert BGR (OpenCV) -> RGB (face_recognition) once for the frame.
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-
-    face_locations = face_recognition.face_locations(
-        rgb, model=config.DETECTION_MODEL
-    )
-    if not face_locations:
+    try:
+        results = DeepFace.represent(
+            img_path=frame,  # BGR numpy array is equivalent to a file path
+            model_name=config.MODEL_NAME,
+            detector_backend=config.DETECTOR_BACKEND,
+            enforce_detection=False,
+            align=True,
+            normalization="base",
+            l2_normalize=True,
+        )
+    except Exception as exc:
+        logger.warning("DeepFace.represent failed on frame: %s", exc)
         return []
 
-    face_encodings = face_recognition.face_encodings(rgb, face_locations)
+    if not results:
+        return []
+
     all_encodings, labels = _flatten_known(known_encodings)
 
-    results: list[tuple[str, tuple[int, int, int, int], float]] = []
-    for encoding, location in zip(face_encodings, face_locations):
-        name, distance = _best_match(encoding, all_encodings, labels, tolerance)
-        results.append((name, location, distance))
-    return results
+    recognized: list[tuple[str, tuple[int, int, int, int], float]] = []
+    for result in results:
+        # DeepFace emits a confidence-0 phantom "face" for no-face frames
+        # when enforce_detection=False; ignore it like the old no-face path.
+        confidence = result.get("face_confidence")
+        if confidence is None or confidence == 0:
+            continue
+        embedding = result.get("embedding")
+        if embedding is None:
+            continue
+
+        name, distance = _best_match(embedding, all_encodings, labels, tolerance)
+        location = _area_to_box(result.get("facial_area") or {})
+        recognized.append((name, location, distance))
+    return recognized
 
 
 def _draw_box(frame: np.ndarray, location, name: str, distance: float) -> None:
@@ -128,7 +185,7 @@ def _draw_box(frame: np.ndarray, location, name: str, distance: float) -> None:
 def run_camera_loop(
     known_encodings: dict[str, list[list[float]]],
     camera_index: int = config.CAMERA_INDEX,
-    tolerance: float = config.TOLERANCE,
+    tolerance: float = config.MATCH_THRESHOLD,
 ) -> None:
     """Open the webcam and run the live attendance-recognition loop.
 
@@ -138,7 +195,7 @@ def run_camera_loop(
     Args:
         known_encodings: dict of name -> list of encodings to recognize.
         camera_index: OpenCV camera device index.
-        tolerance: Distance threshold for a positive match.
+        tolerance: Cosine-distance threshold for a positive match.
     """
     # Cooldown map: name -> frame counter since last attendance attempt, used
     # to avoid hammering the CSV-logic every frame for a continuously visible
@@ -197,7 +254,7 @@ def run_camera_loop(
 def recognize_from_image(
     image_path: str,
     known_encodings: dict[str, list[list[float]]],
-    tolerance: float = config.TOLERANCE,
+    tolerance: float = config.MATCH_THRESHOLD,
     show: bool = True,
 ) -> list[tuple[str, tuple[int, int, int, int], float]]:
     """Recognize faces in a static image file (useful for testing).
@@ -205,7 +262,7 @@ def recognize_from_image(
     Args:
         image_path: Path to the image to analyse.
         known_encodings: dict of name -> list of encodings.
-        tolerance: Distance threshold for a positive match.
+        tolerance: Cosine-distance threshold for a positive match.
         show: If True, display the annotated image and wait for a key.
 
     Returns:

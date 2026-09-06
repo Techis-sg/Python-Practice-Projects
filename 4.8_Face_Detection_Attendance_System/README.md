@@ -5,8 +5,8 @@ Register a person once (a reference photo), and the system recognizes them from
 the live camera feed and logs a single attendance entry per day — no manual
 sign-in sheets, no proxy attendance.
 
-Built on `face_recognition` (dlib) for high-accuracy recognition, not just
-detection, and OpenCV for camera access and annotation.
+Built on `deepface` (ArcFace embedding model) for high-accuracy recognition,
+not just detection, and OpenCV for camera access and annotation.
 
 ---
 
@@ -30,7 +30,7 @@ detection, and OpenCV for camera access and annotation.
 │   ├── known_faces/            # one reference photo per person (filename = name)
 │   └── attendance.csv          # append-only log (name, date, time) — auto-created
 ├── src/
-│   ├── config.py               # paths, tolerance, camera index, cooldown
+│   ├── config.py               # paths, match threshold, backend, camera index, cooldown
 │   ├── encoder.py              # build & cache face encodings from known_faces/
 │   ├── recognizer.py           # detect & match faces; camera loop
 │   ├── attendance_logger.py    # dedup'd CSV writes + reporting
@@ -43,12 +43,15 @@ detection, and OpenCV for camera access and annotation.
 
 ## Setup
 
+> Requires **Python 3.11/3.12/3.13** — steady `tensorflow` (a `deepface`
+> requirement) has no wheels for Python 3.14 yet. This project's venv uses
+> Python 3.13 (created with `uv`).
+
 ### 1. Create a virtual environment
 
 ```bash
 cd 4.8_Face_Detection_Attendance_System
-python -m venv .venv
-```
+uv venv .venv --python 3.13     # or: python -m venv .venv (Python 3.11–3.13)
 
 ### 2. Activate it
 
@@ -69,24 +72,22 @@ python -m venv .venv
 
 ```bash
 pip install -r requirements.txt
+# or: uv pip install -r requirements.txt
 ```
 
-> **Windows dlib note:** `dlib` requires C/C++ build tools. On modern setups a
-> prebuilt wheel is fetched automatically and you can skip this section. If
-> pip falls back to compiling from source, install the **Visual Studio Build
-> Tools** (with the "Desktop development with C++" workload) and **CMake**,
-> then retry. On Linux, install `cmake` and `build-essential` first
-> (`sudo apt install cmake build-essential`), plus `libdlib`/`libopenblas`
-> via your package manager if needed.
+> **First run — model download:** the first time a face is encoded/recognized,
+> `deepface` downloads the ArcFace model weights (~137 MB) from GitHub into
+> `~/.deepface/weights/`. This requires internet; later runs use the cached
+> copy.
 >
-> **Python 3.14 / pkg_resources note:** `face_recognition_models` uses the
-> deprecated `pkg_resources` package, which was removed from `setuptools` 81+.
-> `requirements.txt` therefore pins `setuptools<81` to keep everything working.
+> **opencv-python 4.x pin:** `opencv-python` 5.x no longer bundles the
+> `haarcascade_*.xml` files that deepface's default `opencv` detector backend
+> needs, so `requirements.txt` pins `opencv-python>=4.10,<5`.
 
 ### 4. Sanity check
 
 ```bash
-python -c "import cv2, face_recognition, numpy; print('OK')"
+python -c "from deepface import DeepFace; import cv2, numpy; print('OK')"
 ```
 
 ---
@@ -157,31 +158,52 @@ python src/main.py run --camera 1  # use a different camera device
 | `KNOWN_FACES_DIR` | `data/known_faces` | Reference photo directory |
 | `ATTENDANCE_FILE` | `data/attendance.csv` | Attendance log |
 | `ENCODINGS_CACHE_PATH` | `data/known_encodings.pkl` | Encoding cache |
-| `TOLERANCE` | `0.6` | Match distance threshold (env: `FACE_TOLERANCE`) |
+| `MATCH_THRESHOLD` | `0.68` | Cosine-distance match threshold (env: `FACE_MATCH_THRESHOLD`) |
 | `CAMERA_INDEX` | `0` | Camera device (env: `FACE_CAMERA_INDEX`) |
-| `DETECTION_MODEL` | `"hog"` | Detector (`"hog"` fast / `"cnn"` accurate) |
+| `MODEL_NAME` | `"ArcFace"` | DeepFace embedding model (env: `FACE_MODEL_NAME`) |
+| `DETECTOR_BACKEND` | `"opencv"` | Face detector (`"opencv"`, `"retinaface"`, `"mtcnn"`, …) |
 | `LOG_COOLDOWN_FRAMES` | `30` | Frames before re-attempting a person's log |
 
-`TOLERANCE` is the main accuracy knob: lower = stricter (fewer false
-positives, more false negatives); raise it if genuine people are being missed,
-lower it if strangers are getting recognized.
+`MATCH_THRESHOLD` is the main accuracy knob (ArcFace cosine distance): lower =
+stricter (fewer false positives, more false negatives); raise it if genuine
+people are being missed, lower it if strangers are getting recognized.
 
 ---
 
 ## How it works
 
 1. **Encoder** (`encoder.py`) scans `data/known_faces/`, runs each reference
-   photo through dlib's face detector + ResNet embedding, and caches the
-   128-d encodings as a pickle. The cache is auto-invalidated when any
-   reference image's mtime is newer than the cache.
+   photo through DeepFace (`DeepFace.represent`, ArcFace model + configurable
+   detector backend), and caches the L2-normalized 512-d encodings as a
+   pickle. The cache is auto-invalidated when any reference image's mtime is
+   newer than the cache, or when the cached vector dimension doesn't match the
+   current model (e.g. after migrating from face_recognition's 128-d).
 2. **Recognizer** (`recognizer.py`) captures frames (or reads an image),
-   detects faces, and compares each encoding against the known set using
-   Euclidean distance via `face_recognition.face_distance`. The closest known
-   face within `TOLERANCE` wins; otherwise the person is `Unknown`.
+   detects faces via DeepFace, and compares each embedding against the known
+   set using **cosine distance** (`1 − cosine_similarity`). The closest known
+   face within `MATCH_THRESHOLD` wins; otherwise the person is `Unknown`.
 3. **Logger** (`attendance_logger.py`) writes `(name, date, time)` to CSV only
    if that person has no entry for the current day.
 4. **CLI** (`main.py`) wires it together via `register` / `run` / `report`
    / `test`.
+
+---
+
+## Migration note
+
+This project was migrated from `face_recognition` (dlib, 128-d Euclidean) to
+`deepface` (ArcFace, 512-d cosine distance). Behavior preserved: CLI, CSV
+schema, dedup, module structure, and the encoding cache pattern. Changes:
+
+- Match threshold is now cosine-distance `0.68` (ArcFace default) instead of
+  Euclidean `0.6` — expect a somewhat different false-positive/false-negative
+  profile.
+- The first run downloads ArcFace weights (~137 MB, cached in `~/.deepface`).
+- deepface reports "no face detected" by raising; the encoder catches it the
+  same way the old empty-list case was handled. In live frames, deepface can
+  emit a confidence-0 "phantom" face when none is present; it is filtered out.
+- Run `src/main.py run --rebuild` once to purge any pre-migration 128-d
+  encodings (the encoder also does this automatically on dimension mismatch).
 
 ---
 

@@ -1,16 +1,18 @@
-"""Face encoding: builds and caches 128-d face encodings from reference photos.
+"""Face encoding: builds and caches face encodings from reference photos.
 
-Faces are encoded using the `face_recognition` library (dlib-backed HOG
-detector + ResNet face embedding model). Encodings are persisted to a pickle
-cache so they are computed once and reused on subsequent runs; the cache is
-invalidated automatically when the known_faces directory changes.
+Faces are encoded using DeepFace (default ArcFace model with the specified
+detector backend). Encodings are persisted to a pickle cache so they are
+computed once and reused on subsequent runs; the cache is invalidated
+automatically when the known_faces directory changes, or when the embedding
+dimensionality is incompatible with the current model.
 """
 
 import logging
 import pickle
 from pathlib import Path
 
-import face_recognition
+import numpy as np
+from deepface import DeepFace
 
 import config
 
@@ -18,6 +20,20 @@ logger = logging.getLogger(__name__)
 
 # Supported image file extensions.
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+
+# Known embedding dimensions per DeepFace model. Used to invalidate a stale
+# cache when the model changes (e.g. ArcFace 512-d vs Facenet 128-d).
+_EMBEDDING_DIMS: dict[str, int] = {
+    "ArcFace": 512,
+    "VGG-Face": 2622,
+    "Facenet": 128,
+    "Facenet512": 512,
+    "OpenFace": 128,
+    "DeepFace": 4096,
+    "DeepID": 160,
+    "SFace": 128,
+    "GhostFaceNet": 512,
+}
 
 
 def image_files_in_dir(directory: Path) -> list[Path]:
@@ -52,26 +68,40 @@ def build_known_encodings(known_faces_dir: Path) -> dict[str, list[list[float]]]
 
     for image_path in image_files_in_dir(known_faces_dir):
         name = image_path.stem
-        image = face_recognition.load_image_file(str(image_path))
-        face_locations = face_recognition.face_locations(
-            image, model=config.DETECTION_MODEL
-        )
 
-        if len(face_locations) == 0:
+        # DeepFace.represent raises ValueError when no face is detected and
+        # enforce_detection=True.  A multi-face result is a list with length
+        # > 1 — we skip those the same way face_recognition did.
+        try:
+            results = DeepFace.represent(
+                img_path=str(image_path),
+                model_name=config.MODEL_NAME,
+                detector_backend=config.DETECTOR_BACKEND,
+                enforce_detection=True,
+                align=True,
+                normalization="base",
+                l2_normalize=True,
+            )
+        except ValueError:
             logger.warning("Skipping %s: no face detected", image_path.name)
             continue
-        if len(face_locations) > 1:
+        except Exception as exc:
+            logger.warning("Skipping %s: encoding failed: %s", image_path.name, exc)
+            continue
+
+        if len(results) == 0:
+            logger.warning("Skipping %s: no face detected", image_path.name)
+            continue
+        if len(results) > 1:
             logger.warning(
                 "Skipping %s: %d faces detected (need exactly one)",
                 image_path.name,
-                len(face_locations),
+                len(results),
             )
             continue
 
-        face_encoding = face_recognition.face_encodings(
-            image, known_face_locations=face_locations
-        )[0]
-        encodings.setdefault(name, []).append(face_encoding.tolist())
+        embedding = np.asarray(results[0]["embedding"], dtype=np.float64).tolist()
+        encodings.setdefault(name, []).append(embedding)
         logger.info("Encoded %s from %s", name, image_path.name)
 
     if not encodings:
@@ -108,6 +138,30 @@ def _cache_is_fresh(known_faces_dir: Path, cache_path: Path) -> bool:
     return cache_mtime >= newest_source
 
 
+def _cache_dim_matches(encodings: dict[str, list[list[float]]]) -> bool:
+    """Return True if every cached vector dimension matches the current model.
+
+    Args:
+        encodings: Loaded cache content (dict of name -> list of vectors).
+
+    Returns:
+        True if the expected embedding dimension matches every stored vector,
+        or if the model name is not in the lookup table (can't validate).
+    """
+    expected = _EMBEDDING_DIMS.get(config.MODEL_NAME)
+    if expected is None:
+        logger.warning(
+            "Cannot validate cache dimension for model %s; trusting cache",
+            config.MODEL_NAME,
+        )
+        return True
+    for name, vecs in encodings.items():
+        for v in vecs:
+            if len(v) != expected:
+                return False
+    return True
+
+
 def _save_cache(encodings: dict[str, list[list[float]]], cache_path: Path) -> None:
     """Persist encodings to disk as pickle.
 
@@ -141,6 +195,10 @@ def load_or_build_encodings(
 ) -> dict[str, list[list[float]]]:
     """Return known-face encodings from cache, rebuilding if stale/missing.
 
+    The cache is also invalidated when its embedding vectors do not match the
+    current model's expected dimension (e.g. switching from face_recognition
+    128-d to ArcFace 512-d).
+
     Args:
         known_faces_dir: Override the known-faces directory (defaults to
             config.KNOWN_FACES_DIR).
@@ -156,8 +214,13 @@ def load_or_build_encodings(
     if not force_rebuild and _cache_is_fresh(known_faces_dir, cache_path):
         try:
             encodings = _load_cache(cache_path)
-            logger.info("Loaded %d encodings from cache", len(encodings))
-            return encodings
+            if _cache_dim_matches(encodings):
+                logger.info("Loaded %d encodings from cache", len(encodings))
+                return encodings
+            logger.warning(
+                "Cache embedding dimension mismatch for model %s; rebuilding",
+                config.MODEL_NAME,
+            )
         except Exception:
             logger.warning("Cache unreadable, rebuilding encodings", exc_info=True)
 
